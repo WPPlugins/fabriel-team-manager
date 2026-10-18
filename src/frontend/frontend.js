@@ -73,29 +73,37 @@ import { applyAllContainerContrasts, applyPageContrast, detectBackgroundColor } 
         return !!document.querySelector('.fs-tm-widget-slot[data-widget-id]');
     }
 
+    // Alle Raster in getrennten Schreib-, Lese- und Schreibphasen, damit nur ein Layout-Durchlauf entsteht.
     function equalizeHeaderHeights() {
-        var grids = document.querySelectorAll('.fs-tm-tables-grid');
-        grids.forEach(function(grid) {
+        var groups = [];
+        document.querySelectorAll('.fs-tm-tables-grid').forEach(function(grid) {
             var headers = grid.querySelectorAll('.fs-tm-card-header');
-            if (!headers.length) return;
+            if (headers.length) groups.push(headers);
+        });
+        if (!groups.length) return;
 
+        groups.forEach(function(headers) {
             headers.forEach(function(h) {
                 h.style.minHeight = '';
             });
+        });
 
-            if (window.innerWidth <= 768) return;
+        if (window.innerWidth <= 768) return;
 
+        var heights = groups.map(function(headers) {
             var maxH = 0;
             headers.forEach(function(h) {
                 var hH = h.offsetHeight;
                 if (hH > maxH) maxH = hH;
             });
+            return maxH;
+        });
 
-            if (maxH > 0) {
-                headers.forEach(function(h) {
-                    h.style.minHeight = maxH + 'px';
-                });
-            }
+        groups.forEach(function(headers, index) {
+            if (heights[index] <= 0) return;
+            headers.forEach(function(h) {
+                h.style.minHeight = heights[index] + 'px';
+            });
         });
     }
 
@@ -425,6 +433,11 @@ import { applyAllContainerContrasts, applyPageContrast, detectBackgroundColor } 
     // ------------------------------------------------------------------
     var ATTRIBUTION_HOME_URL = 'https://fabrielsoftware.de/';
 
+    // Sichtbarer Linktext zuerst, damit Sprachsteuerung den Link weiter über ihn findet.
+    function newTabLabel(text) {
+        return text + ' (' + t('newTab', 'öffnet in neuem Tab') + ')';
+    }
+
     function addCardAttribution(card) {
         var showCredit = !!settings.showAttribution;
 
@@ -448,10 +461,11 @@ import { applyAllContainerContrasts, applyPageContrast, detectBackgroundColor } 
             link.textContent = 'Fabriel Software';
             link.target = '_blank';
             link.rel = 'noopener noreferrer';
+            link.setAttribute('aria-label', newTabLabel(link.textContent));
 
             el.appendChild(document.createTextNode('Eingebunden durch '));
             el.appendChild(link);
-            el.appendChild(document.createTextNode(' Teammanager'));
+            el.appendChild(document.createTextNode(' Team-Manager'));
         }
 
         // Bei aktiver Zwei-Klick-Lösung: Link zum Widerruf der Einwilligung
@@ -530,6 +544,7 @@ import { applyAllContainerContrasts, applyPageContrast, detectBackgroundColor } 
         link.target = '_blank';
         link.rel = 'noopener noreferrer';
         link.textContent = t('consentProviderLink', 'Zur Website des Anbieters');
+        link.setAttribute('aria-label', newTabLabel(link.textContent));
 
         box.appendChild(icon);
         box.appendChild(text);
@@ -556,6 +571,16 @@ import { applyAllContainerContrasts, applyPageContrast, detectBackgroundColor } 
     // Kontrast-Überwachung für Theme-Wechsel (z. B. Dark-Mode-Plugins)
     function installThemeObserver() {
         if (typeof window.MutationObserver === 'undefined') return;
+        // Mehrere Änderungen kurz hintereinander lösen nur einen Lauf im nächsten Frame aus.
+        var pending = false;
+        function scheduleContrast() {
+            if (pending) return;
+            pending = true;
+            window.requestAnimationFrame(function() {
+                pending = false;
+                applyAllContainerContrasts();
+            });
+        }
         var themeObserver = new window.MutationObserver(function(mutations) {
             for (var i = 0; i < mutations.length; i++) {
                 if (
@@ -563,7 +588,7 @@ import { applyAllContainerContrasts, applyPageContrast, detectBackgroundColor } 
                     mutations[i].attributeName === 'data-theme' ||
                     mutations[i].attributeName === 'style'
                 ) {
-                    applyAllContainerContrasts();
+                    scheduleContrast();
                     break;
                 }
             }
@@ -577,12 +602,18 @@ import { applyAllContainerContrasts, applyPageContrast, detectBackgroundColor } 
     }
 
     // Sofortige Ausführung bei Skriptstart, falls body bereits existiert (vermeidet FOUC)
+    var contrastAppliedEarly = false;
     if (typeof document !== 'undefined' && document.body) {
         applyAllContainerContrasts();
+        contrastAppliedEarly = true;
     }
 
     document.addEventListener('DOMContentLoaded', function() {
-        applyAllContainerContrasts();
+        // Im Footer geladen ist der Lauf beim Skriptstart bereits aktuell; der
+        // load-Lauf fängt spätere Änderungen ab.
+        if (!contrastAppliedEarly) {
+            applyAllContainerContrasts();
+        }
         installThemeObserver();
         equalizeHeaderHeights();
 
